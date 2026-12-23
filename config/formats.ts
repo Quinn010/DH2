@@ -243,6 +243,7 @@ import { Formats as SuperSmashOMs               } from '../data/mods/supersmasho
 import { Formats as Tamagotchi                  } from '../data/mods/tamagotchi/formats';
 import { Formats as TeraForming                 } from '../data/mods/teraforming/formats';
 import { Formats as TeraMax                     } from '../data/mods/teramax/formats';
+import { Formats as Terastorm                   } from '../data/mods/terastorm/formats';
 import { Formats as Terrariamons                } from '../data/mods/terrariamons/formats';
 import { Formats as The331TypeChart             } from '../data/mods/the331typechartg9/formats';
 import { Formats as TierSovereign               } from '../data/mods/tiersovereign/formats';
@@ -465,6 +466,7 @@ export const Formats: import('../sim/dex-formats').FormatList = [
 	...StadiumYB,
 	//...SuperTypesOU,
 	...gen2TeraCrystal,
+	...Terastorm,
 	...Terrariamons,
 	...The331TypeChart,
 	...Touhou,
