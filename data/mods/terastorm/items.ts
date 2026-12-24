@@ -21,16 +21,17 @@ export const TERA_SHARD_TYPES: Readonly<{[itemid: string]: string}> = {
 
 export const STORM_CORE_IDS: ReadonlySet<string> = new Set([
 	'tempestcore',
-	'bastioncore',
-	'galecore',
-	'vortexcore',
-	'eclipsecore',
 	'prismcore',
+	'echocore',
+	'polaritycore',
+	'refractioncore',
+	'stasiscore',
 ]);
 
 export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 	// =========================================================================
-	// Group A: 18 Type-Specific Tera Shards (unremovable, unlock Terastallize)
+	// Group A: 18 Distinct Tera Shards (unremovable, unlock Terastallize)
+	// Only Ice (Snow) and Grass (Grassy Terrain) use weather/terrain.
 	// =========================================================================
 	bugterashard: {
 		name: "Bug Tera Shard",
@@ -41,16 +42,15 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 			this.add('-activate', pokemon, 'item: Bug Tera Shard');
 			this.boost({spe: 1}, pokemon, pokemon, this.effect);
 		},
-		onBasePowerPriority: 15,
-		onBasePower(basePower, user, target, move) {
-			if (user.terastallized === 'Bug' && (move.type === 'Bug' || move.selfSwitch)) {
-				return this.chainModify([4915, 4096]);
+		onAfterMoveSecondarySelf(pokemon, target, move) {
+			if (pokemon.terastallized === 'Bug' && move.selfSwitch && pokemon.switchFlag && pokemon.hp) {
+				pokemon.side.addSlotCondition(pokemon, 'swarmslipstream', pokemon, this.effect);
 			}
 		},
 		num: -1001,
 		gen: 9,
-		shortDesc: "Enables Bug Tera: +1 Spe on Tera; 1.2x Bug and pivot moves.",
-		desc: "Allows the holder to Terastallize into Bug-type. On Terastallization, raises Speed by 1 stage. While Tera Bug, Bug-type and pivoting moves have 1.2x power. Cannot be removed.",
+		shortDesc: "Enables Bug Tera: +1 Spe on Tera; pivoting passes +1 Spe to ally.",
+		desc: "Allows the holder to Terastallize into Bug-type. On Terastallization, raises Speed by 1 stage. While Tera Bug, pivoting out via a move grants the incoming ally +1 Speed. Cannot be removed.",
 	},
 	darkterashard: {
 		name: "Dark Tera Shard",
@@ -60,58 +60,67 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		onAfterTerastallization(pokemon) {
 			this.add('-activate', pokemon, 'item: Dark Tera Shard');
 			for (const foe of pokemon.adjacentFoes()) {
-				let cleared = false;
+				const stolen: SparseBoostsTable = {};
+				const drop: SparseBoostsTable = {};
 				let k: BoostID;
 				for (k in foe.boosts) {
 					if (foe.boosts[k] > 0) {
-						foe.boosts[k] = 0;
-						cleared = true;
+						stolen[k] = 1;
+						drop[k] = -1;
 					}
 				}
-				if (cleared) {
-					this.add('-clearpositiveboost', foe, pokemon, 'item: Dark Tera Shard');
+				if (Object.keys(stolen).length) {
+					this.boost(drop, foe, pokemon, this.effect);
+					this.boost(stolen, pokemon, pokemon, this.effect);
 				}
 			}
 		},
 		onBasePowerPriority: 15,
-		onBasePower(basePower, user, target, move) {
-			if (user.terastallized === 'Dark' && move.type === 'Dark') {
-				return this.chainModify([4505, 4096]);
+		onBasePower(basePower, user, target) {
+			if (user.terastallized === 'Dark' && !target.item) {
+				return this.chainModify([4915, 4096]);
 			}
 		},
 		num: -1002,
 		gen: 9,
-		shortDesc: "Enables Dark Tera: clears foe's positive boosts; 1.1x Dark moves.",
-		desc: "Allows the holder to Terastallize into Dark-type. On Terastallization, clears all positive stat changes from adjacent foes. While Tera Dark, Dark-type moves have 1.1x power. Cannot be removed.",
+		shortDesc: "Enables Dark Tera: steals +1 of foe's boosts; 1.2x vs itemless.",
+		desc: "Allows the holder to Terastallize into Dark-type. On Terastallization, steals up to 1 stage from each positive stat boost on adjacent foes. While Tera Dark, attacks deal 1.2x power to itemless targets. Cannot be removed.",
 	},
 	dragonterashard: {
 		name: "Dragon Tera Shard",
 		spritenum: 107,
 		ignoreKlutz: true,
 		onTakeItem: false,
+		onStart() {
+			this.effectState.lastType = '';
+			this.effectState.combo = 0;
+		},
 		onAfterTerastallization(pokemon) {
 			this.add('-activate', pokemon, 'item: Dragon Tera Shard');
-			this.heal(pokemon.baseMaxhp / 4, pokemon, pokemon, this.effect);
+			this.heal(pokemon.baseMaxhp / 5, pokemon, pokemon, this.effect);
+			this.effectState.lastType = '';
+			this.effectState.combo = 0;
 		},
-		onTryBoost(boost, target, source, effect) {
-			if (target.terastallized !== 'Dragon') return;
-			if (source && target === source) return;
-			let showMsg = false;
-			let i: BoostID;
-			for (i in boost) {
-				if (boost[i]! < 0) {
-					delete boost[i];
-					showMsg = true;
-				}
+		onBeforeMove(pokemon, target, move) {
+			if (pokemon.terastallized !== 'Dragon' || move.category === 'Status') return;
+			if (this.effectState.lastType && this.effectState.lastType !== move.type) {
+				this.effectState.combo = Math.min((this.effectState.combo || 0) + 1, 3);
+			} else if (this.effectState.lastType === move.type) {
+				this.effectState.combo = 0;
 			}
-			if (showMsg && !(effect as ActiveMove).secondaries && effect.id !== 'octolock') {
-				this.add('-fail', target, 'unboost', '[from] item: Dragon Tera Shard', '[of] ' + target);
-			}
+			this.effectState.lastType = move.type;
+		},
+		onBasePowerPriority: 15,
+		onBasePower(basePower, user, target, move) {
+			if (user.terastallized !== 'Dragon' || move.category === 'Status') return;
+			const combo = this.effectState.combo || 0;
+			const mods = [4096, 4710, 5325, 5939];
+			return this.chainModify([mods[Math.min(combo, 3)], 4096]);
 		},
 		num: -1003,
 		gen: 9,
-		shortDesc: "Enables Dragon Tera: heals 25% HP; blocks foe stat drops.",
-		desc: "Allows the holder to Terastallize into Dragon-type. On Terastallization, restores 1/4 of max HP. While Tera Dragon, prevents other Pokemon from lowering its stat stages. Cannot be removed.",
+		shortDesc: "Enables Dragon Tera: heals 20%; +15%/+30%/+45% varied-type combo.",
+		desc: "Allows the holder to Terastallize into Dragon-type. On Terastallization, restores 1/5 max HP. While Tera Dragon, attacking with a different type from your previous attack stacks +15% power (up to +45%); repeating a type resets the combo. Cannot be removed.",
 	},
 	electricterashard: {
 		name: "Electric Tera Shard",
@@ -120,19 +129,33 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		onTakeItem: false,
 		onAfterTerastallization(pokemon) {
 			this.add('-activate', pokemon, 'item: Electric Tera Shard');
-			this.field.setTerrain('electricterrain', pokemon, this.effect);
+			this.effectState.charges = 1;
 		},
-		onResidualOrder: 5,
-		onResidualSubOrder: 4,
-		onResidual(pokemon) {
-			if (pokemon.terastallized === 'Electric' && this.field.isTerrain('electricterrain')) {
-				this.heal(pokemon.baseMaxhp / 16);
+		onModifyMovePriority: -5,
+		onModifyMove(move, pokemon) {
+			if (pokemon.terastallized === 'Electric' && move.category !== 'Status' && (this.effectState.charges || 0) >= 3) {
+				move.ignoreImmunity = true;
+			}
+		},
+		onBasePowerPriority: 15,
+		onBasePower(basePower, user, target, move) {
+			if (user.terastallized === 'Electric' && move.category !== 'Status' && (this.effectState.charges || 0) >= 3) {
+				return this.chainModify([5530, 4096]);
+			}
+		},
+		onAfterMoveSecondarySelf(pokemon, target, move) {
+			if (pokemon.terastallized !== 'Electric' || move.category === 'Status') return;
+			if ((this.effectState.charges || 0) >= 3) {
+				this.effectState.charges = 0;
+				this.add('-activate', pokemon, 'item: Electric Tera Shard');
+			} else {
+				this.effectState.charges = (this.effectState.charges || 0) + 1;
 			}
 		},
 		num: -1004,
 		gen: 9,
-		shortDesc: "Enables Electric Tera: sets Electric Terrain; heals 1/16 in it.",
-		desc: "Allows the holder to Terastallize into Electric-type. On Terastallization, summons Electric Terrain. While Tera Electric and Electric Terrain is active, heals 1/16 max HP each turn. Cannot be removed.",
+		shortDesc: "Enables Electric Tera: every 3rd charge = 1.35x & ignores immunity.",
+		desc: "Allows the holder to Terastallize into Electric-type. Gains 1 charge on Terastallization and after each attack. At 3 charges, the next attack has 1.35x power and ignores type immunities, then resets charges to 0. Cannot be removed.",
 	},
 	fairyterashard: {
 		name: "Fairy Tera Shard",
@@ -144,26 +167,35 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 			if (pokemon.status) {
 				pokemon.cureStatus();
 			}
+			pokemon.addVolatile('mirageward');
 		},
-		onSetStatus(status, target, source, effect) {
-			if (target.terastallized !== 'Fairy') return;
-			if ((effect as Move)?.status) {
-				this.add('-immune', target, '[from] item: Fairy Tera Shard');
+		onFoeAfterBoost(boost, target, source, effect) {
+			const holder = this.effectState.target;
+			if (!holder || holder.terastallized !== 'Fairy' || effect?.id === 'fairyterashard') return;
+			let k: BoostID;
+			for (k in boost) {
+				if (boost[k]! > 0) {
+					this.boost({spd: 1}, holder, holder, this.effect);
+					return;
+				}
 			}
-			return false;
 		},
 		num: -1005,
 		gen: 9,
-		shortDesc: "Enables Fairy Tera: cures status on Tera; blocks status moves.",
-		desc: "Allows the holder to Terastallize into Fairy-type. On Terastallization, cures its non-volatile status condition. While Tera Fairy, it cannot be afflicted with non-volatile status conditions. Cannot be removed.",
+		shortDesc: "Enables Fairy Tera: cures status + 1-hit ward; foe boost = +1 SpD.",
+		desc: "Allows the holder to Terastallize into Fairy-type. On Terastallization, cures its status condition and gains Mirage Ward (blocks 1 Status move or reduces 1 attack by 40%). While Tera Fairy, whenever a foe boosts a stat, raises Sp. Def by 1. Cannot be removed.",
 	},
 	fightingterashard: {
 		name: "Fighting Tera Shard",
 		spritenum: 139,
 		ignoreKlutz: true,
 		onTakeItem: false,
+		onStart() {
+			this.effectState.momentum = 0;
+		},
 		onAfterTerastallization(pokemon) {
 			this.add('-activate', pokemon, 'item: Fighting Tera Shard');
+			this.effectState.momentum = 0;
 			for (const side of pokemon.side.foeSidesWithConditions()) {
 				side.removeSideCondition('reflect');
 				side.removeSideCondition('lightscreen');
@@ -179,10 +211,21 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 				move.ignoreImmunity['Normal'] = true;
 			}
 		},
+		onBasePowerPriority: 15,
+		onBasePower(basePower, user, target, move) {
+			if (user.terastallized !== 'Fighting' || move.category === 'Status') return;
+			const mods = [4096, 4505, 4915, 5325];
+			return this.chainModify([mods[Math.min(this.effectState.momentum || 0, 3)], 4096]);
+		},
+		onAfterMoveSecondarySelf(pokemon, target, move) {
+			if (pokemon.terastallized === 'Fighting' && move.category !== 'Status') {
+				this.effectState.momentum = Math.min((this.effectState.momentum || 0) + 1, 3);
+			}
+		},
 		num: -1006,
 		gen: 9,
-		shortDesc: "Enables Fighting Tera: breaks screens; hits Ghost with Fight/Normal.",
-		desc: "Allows the holder to Terastallize into Fighting-type. On Terastallization, removes Reflect, Light Screen, and Aurora Veil from the foe's side. While Tera Fighting, its Normal and Fighting moves can hit Ghost-types. Cannot be removed.",
+		shortDesc: "Enables Fighting Tera: breaks screens; hits Ghost; ramps +10%/hit.",
+		desc: "Allows the holder to Terastallize into Fighting-type. On Terastallization, removes foe's screens. While Tera Fighting, Normal and Fighting moves hit Ghost-types, and consecutive attacks gain +10% power (up to +30%). Cannot be removed.",
 	},
 	fireterashard: {
 		name: "Fire Tera Shard",
@@ -191,17 +234,19 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		onTakeItem: false,
 		onAfterTerastallization(pokemon) {
 			this.add('-activate', pokemon, 'item: Fire Tera Shard');
-			this.field.setWeather('sunnyday', pokemon, this.effect);
+			for (const side of pokemon.side.foeSidesWithConditions()) {
+				side.addSideCondition('cinderwake', pokemon, this.effect);
+			}
 		},
-		onDamage(damage, target, source, effect) {
-			if (target.terastallized === 'Fire' && (effect.id === 'stealthrock' || effect.id === 'spikes')) {
-				return false;
+		onModifyDamage(damage, user, target, move) {
+			if (user.terastallized === 'Fire' && move.type === 'Fire' && target.hp > target.maxhp * 0.75) {
+				return this.chainModify([4915, 4096]);
 			}
 		},
 		num: -1007,
 		gen: 9,
-		shortDesc: "Enables Fire Tera: sets Sun; ignores Stealth Rock and Spikes.",
-		desc: "Allows the holder to Terastallize into Fire-type. On Terastallization, summons Harsh Sunlight. While Tera Fire, it is immune to Stealth Rock and Spikes damage. Cannot be removed.",
+		shortDesc: "Enables Fire Tera: 3-turn Cinder Wake; 1.2x Fire vs >75% HP.",
+		desc: "Allows the holder to Terastallize into Fire-type. On Terastallization, sets Cinder Wake on the foe's side for 3 turns (non-Fire switch-ins lose 1/8 max HP). While Tera Fire, Fire attacks have 1.2x power vs targets above 75% HP. Cannot be removed.",
 	},
 	flyingterashard: {
 		name: "Flying Tera Shard",
@@ -211,16 +256,29 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		onAfterTerastallization(pokemon) {
 			this.add('-activate', pokemon, 'item: Flying Tera Shard');
 			pokemon.side.addSideCondition('tailwind', pokemon, this.effect);
+			if (pokemon.side.sideConditions['tailwind']) {
+				pokemon.side.sideConditions['tailwind'].duration = 3;
+			}
 		},
 		onDamage(damage, target, source, effect) {
-			if (target.terastallized === 'Flying' && effect.id === 'stealthrock') {
+			if (target.terastallized === 'Flying' && (effect.id === 'stealthrock' || effect.id === 'spikes')) {
 				return false;
+			}
+		},
+		onSetStatus(status, target, source, effect) {
+			if (target.terastallized === 'Flying' && effect?.id === 'toxicspikes') {
+				return false;
+			}
+		},
+		onTryBoost(boost, target, source, effect) {
+			if (target.terastallized === 'Flying' && effect?.id === 'stickyweb' && boost.spe && boost.spe < 0) {
+				delete boost.spe;
 			}
 		},
 		num: -1008,
 		gen: 9,
-		shortDesc: "Enables Flying Tera: sets Tailwind; ignores Stealth Rock.",
-		desc: "Allows the holder to Terastallize into Flying-type. On Terastallization, starts Tailwind on its side. While Tera Flying, it is immune to Stealth Rock damage. Cannot be removed.",
+		shortDesc: "Enables Flying Tera: 3-turn Tailwind; immune to entry hazards.",
+		desc: "Allows the holder to Terastallize into Flying-type. On Terastallization, starts Tailwind for 3 turns. While Tera Flying, ignores Stealth Rock, Spikes, Toxic Spikes, and Sticky Web. Cannot be removed.",
 	},
 	ghostterashard: {
 		name: "Ghost Tera Shard",
@@ -232,25 +290,17 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 			pokemon.removeVolatile('leechseed');
 			pokemon.removeVolatile('partiallytrapped');
 			pokemon.removeVolatile('trapped');
-			for (const foe of pokemon.adjacentFoes()) {
-				if (foe.lastMove) {
-					const pp = foe.deductPP(foe.lastMove.id, 4);
-					if (pp) {
-						this.add('-activate', foe, 'move: Spite', foe.lastMove.name, pp);
-					}
-				}
-			}
+			pokemon.addVolatile('soultether');
 		},
-		onDamagingHitOrder: 2,
 		onDamagingHit(damage, target, source, move) {
 			if (target.terastallized === 'Ghost' && this.checkMoveMakesContact(move, source, target)) {
-				this.damage(source.baseMaxhp / 8, source, target);
+				source.deductPP(move.id, 2);
 			}
 		},
 		num: -1009,
 		gen: 9,
-		shortDesc: "Enables Ghost Tera: frees trap + Spites foe; 1/8 contact chip.",
-		desc: "Allows the holder to Terastallize into Ghost-type. On Terastallization, removes Leech Seed and trapping effects, and deducts 4 PP from adjacent foes' last move. While Tera Ghost, contact attackers lose 1/8 max HP. Cannot be removed.",
+		shortDesc: "Enables Ghost Tera: 3-turn 25% damage echo; contact -2 PP.",
+		desc: "Allows the holder to Terastallize into Ghost-type. On Terastallization, breaks traps/Leech Seed and gains Soul Tether for 3 turns (echoes 25% of damage taken back to the attacker). While Tera Ghost, contact moves lose 2 extra PP. Cannot be removed.",
 	},
 	grassterashard: {
 		name: "Grass Tera Shard",
@@ -263,15 +313,34 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		},
 		onTryHealPriority: 1,
 		onTryHeal(damage, target, source, effect) {
+			if (target.terastallized !== 'Grass') return;
+			if (typeof damage === 'number' && target.hp + damage > target.maxhp) {
+				this.effectState.bloomReady = true;
+			}
 			const heals = ['drain', 'leechseed', 'ingrain', 'aquaring', 'strengthsap', 'grassyterrain'];
-			if (target.terastallized === 'Grass' && heals.includes(effect.id)) {
+			if (heals.includes(effect.id)) {
 				return this.chainModify([5324, 4096]);
+			}
+		},
+		onResidualOrder: 20,
+		onResidual(pokemon) {
+			if (pokemon.terastallized === 'Grass' && this.field.isTerrain('grassyterrain') &&
+				pokemon.hp === pokemon.maxhp && !this.effectState.bloomReady) {
+				this.effectState.bloomReady = true;
+				this.add('-activate', pokemon, 'item: Grass Tera Shard');
+			}
+		},
+		onBasePowerPriority: 15,
+		onBasePower(basePower, user, target, move) {
+			if (user.terastallized === 'Grass' && move.category !== 'Status' && this.effectState.bloomReady) {
+				this.effectState.bloomReady = false;
+				return this.chainModify([5120, 4096]);
 			}
 		},
 		num: -1010,
 		gen: 9,
-		shortDesc: "Enables Grass Tera: sets Grassy Terrain; 1.3x draining/terrain heal.",
-		desc: "Allows the holder to Terastallize into Grass-type. On Terastallization, summons Grassy Terrain. While Tera Grass, recovers 1.3x HP from draining moves, Leech Seed, Ingrain, Aqua Ring, Strength Sap, and Grassy Terrain. Cannot be removed.",
+		shortDesc: "Enables Grass Tera: Grassy Terrain; overheal = 1.25x next hit.",
+		desc: "Allows the holder to Terastallize into Grass-type. On Terastallization, summons Grassy Terrain. While Tera Grass, recovers 1.3x HP from draining/terrain healing, and overhealing (or full HP in Grassy Terrain) empowers its next attack by 1.25x. Cannot be removed.",
 	},
 	groundterashard: {
 		name: "Ground Tera Shard",
@@ -280,11 +349,25 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		onTakeItem: false,
 		onAfterTerastallization(pokemon) {
 			this.add('-activate', pokemon, 'item: Ground Tera Shard');
-			const hazards = ['spikes', 'toxicspikes', 'stealthrock', 'stickyweb', 'gmaxsteelsurge'];
+			const hazards = ['stealthrock', 'stickyweb', 'gmaxsteelsurge', 'spikes', 'toxicspikes'];
+			let clearedLayers = 0;
 			for (const h of hazards) {
-				if (pokemon.side.removeSideCondition(h)) {
+				const cond = pokemon.side.sideConditions[h];
+				if (cond) {
+					clearedLayers += cond.layers || 1;
+					pokemon.side.removeSideCondition(h);
 					this.add('-sideend', pokemon.side, this.dex.conditions.get(h).name, '[from] item: Ground Tera Shard', '[of] ' + pokemon);
 				}
+			}
+			this.effectState.quakeCharge = Math.min(clearedLayers, 3);
+		},
+		onBasePowerPriority: 15,
+		onBasePower(basePower, user, target, move) {
+			if (user.terastallized === 'Ground' && move.type === 'Ground' && (this.effectState.quakeCharge || 0) > 0) {
+				const charge = this.effectState.quakeCharge;
+				this.effectState.quakeCharge = 0;
+				const mods = [4096, 4710, 5325, 5939];
+				return this.chainModify([mods[charge], 4096]);
 			}
 		},
 		onDragOutPriority: 1,
@@ -296,8 +379,8 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		},
 		num: -1011,
 		gen: 9,
-		shortDesc: "Enables Ground Tera: clears own hazards; cannot be phased out.",
-		desc: "Allows the holder to Terastallize into Ground-type. On Terastallization, removes entry hazards from its side. While Tera Ground, it cannot be forced to switch out. Cannot be removed.",
+		shortDesc: "Enables Ground Tera: clears hazards -> +15%/layer Ground hit; rooted.",
+		desc: "Allows the holder to Terastallize into Ground-type. On Terastallization, clears own entry hazards and powers up its next Ground move by +15% per layer removed (up to +45%). While Tera Ground, cannot be forced to switch out. Cannot be removed.",
 	},
 	iceterashard: {
 		name: "Ice Tera Shard",
@@ -307,10 +390,10 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		onAfterTerastallization(pokemon) {
 			this.add('-activate', pokemon, 'item: Ice Tera Shard');
 			this.field.setWeather('snow', pokemon, this.effect);
-		},
-		onSourceModifyDamage(damage, source, target, move) {
-			if (target.terastallized === 'Ice' && target.getMoveHitData(move).typeMod > 0) {
-				return this.chainModify(0.75);
+			for (const foe of pokemon.adjacentFoes()) {
+				if (foe.addVolatile('embargo', pokemon, this.effect) && foe.volatiles['embargo']) {
+					foe.volatiles['embargo'].duration = 3;
+				}
 			}
 		},
 		onDamage(damage, target, source, effect) {
@@ -320,8 +403,8 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		},
 		num: -1012,
 		gen: 9,
-		shortDesc: "Enables Ice Tera: sets Snow; 0.75x SE damage; ignores SR.",
-		desc: "Allows the holder to Terastallize into Ice-type. On Terastallization, summons Snow. While Tera Ice, takes 0.75x damage from super-effective attacks and ignores Stealth Rock damage. Cannot be removed.",
+		shortDesc: "Enables Ice Tera: sets Snow + 3-turn Embargo; ignores Stealth Rock.",
+		desc: "Allows the holder to Terastallize into Ice-type. On Terastallization, summons Snow and freezes adjacent foes' held items (Embargo) for 3 turns. While Tera Ice, ignores Stealth Rock damage. Cannot be removed.",
 	},
 	normalterashard: {
 		name: "Normal Tera Shard",
@@ -334,16 +417,19 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 			for (const p of this.getAllActive()) {
 				p.clearBoosts();
 			}
-			this.heal(pokemon.baseMaxhp / 4, pokemon, pokemon, this.effect);
+			this.field.clearWeather();
+			this.field.clearTerrain();
+			this.heal(pokemon.baseMaxhp / 5, pokemon, pokemon, this.effect);
 		},
-		onModifySecondaries(secondaries, target) {
-			if (target?.terastallized !== 'Normal') return;
-			return secondaries.filter(effect => !!(effect.self || effect.dustproof));
+		onSourceModifyDamage(damage, source, target, move) {
+			if (target.terastallized === 'Normal' && source && !source.hasType(move.type)) {
+				return this.chainModify([3277, 4096]);
+			}
 		},
 		num: -1013,
 		gen: 9,
-		shortDesc: "Enables Normal Tera: Haze + heal 25%; blocks secondary effects.",
-		desc: "Allows the holder to Terastallize into Normal-type. On Terastallization, resets all active stat stages and heals 1/4 max HP. While Tera Normal, ignores opposing secondary effects of attacks. Cannot be removed.",
+		shortDesc: "Enables Normal Tera: full field reset + heal 20%; 0.8x non-STAB taken.",
+		desc: "Allows the holder to Terastallize into Normal-type. On Terastallization, resets all stat stages, clears weather and terrain, and heals 1/5 max HP. While Tera Normal, takes 0.8x damage from non-STAB attacks. Cannot be removed.",
 	},
 	poisonterashard: {
 		name: "Poison Tera Shard",
@@ -352,8 +438,17 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		onTakeItem: false,
 		onAfterTerastallization(pokemon) {
 			this.add('-activate', pokemon, 'item: Poison Tera Shard');
-			for (const side of pokemon.side.foeSidesWithConditions()) {
-				side.addSideCondition('toxicspikes', pokemon, this.effect);
+			let debuffed = false;
+			for (const foe of pokemon.adjacentFoes()) {
+				if (foe.status) {
+					this.boost({def: -1, spd: -1}, foe, pokemon, this.effect);
+					debuffed = true;
+				}
+			}
+			if (!debuffed) {
+				for (const side of pokemon.side.foeSidesWithConditions()) {
+					side.addSideCondition('toxicspikes', pokemon, this.effect);
+				}
 			}
 		},
 		onModifyMovePriority: -5,
@@ -364,37 +459,51 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 				move.ignoreImmunity['Poison'] = true;
 			}
 		},
-		onResidualOrder: 5,
-		onResidualSubOrder: 4,
-		onResidual(pokemon) {
-			if (pokemon.terastallized === 'Poison') {
-				this.heal(pokemon.baseMaxhp / 16);
+		onBasePowerPriority: 15,
+		onBasePower(basePower, user, target) {
+			if (user.terastallized === 'Poison' && target.status) {
+				return this.chainModify([5120, 4096]);
 			}
 		},
 		num: -1014,
 		gen: 9,
-		shortDesc: "Enables Poison Tera: sets Toxic Spikes; Corrosion; heals 1/16.",
-		desc: "Allows the holder to Terastallize into Poison-type. On Terastallization, sets Toxic Spikes on the foe's side. While Tera Poison, its Poison moves hit Steel-types and it heals 1/16 max HP each turn. Cannot be removed.",
+		shortDesc: "Enables Poison Tera: -1 Def/SpD statused foe (else TSpikes); 1.25x.",
+		desc: "Allows the holder to Terastallize into Poison-type. On Terastallization, lowers Def/SpD of statused foes by 1 (or sets Toxic Spikes if none). While Tera Poison, Poison moves hit Steel-types and attacks deal 1.25x vs statused targets. Cannot be removed.",
 	},
 	psychicterashard: {
 		name: "Psychic Tera Shard",
 		spritenum: 369,
 		ignoreKlutz: true,
 		onTakeItem: false,
+		onStart() {
+			this.effectState.snapUsed = false;
+		},
 		onAfterTerastallization(pokemon) {
 			this.add('-activate', pokemon, 'item: Psychic Tera Shard');
-			this.field.setTerrain('psychicterrain', pokemon, this.effect);
+			this.effectState.snapUsed = false;
+			if (this.field.pseudoWeather['trickroom']) {
+				this.field.removePseudoWeather('trickroom');
+			} else {
+				this.field.addPseudoWeather('trickroom', pokemon, this.effect);
+				if (this.field.pseudoWeather['trickroom']) {
+					this.field.pseudoWeather['trickroom'].duration = 2;
+				}
+			}
 		},
-		onSourceModifyAccuracyPriority: -2,
-		onSourceModifyAccuracy(accuracy, target, source) {
-			if (typeof accuracy === 'number' && source?.terastallized === 'Psychic') {
-				return this.chainModify([4915, 4096]);
+		onModifyPriority(priority, pokemon, target, move) {
+			if (pokemon.terastallized === 'Psychic' && move.category === 'Status' && !this.effectState.snapUsed) {
+				return priority + 1;
+			}
+		},
+		onBeforeMove(pokemon, target, move) {
+			if (pokemon.terastallized === 'Psychic' && move.category === 'Status' && !this.effectState.snapUsed) {
+				this.effectState.snapUsed = true;
 			}
 		},
 		num: -1015,
 		gen: 9,
-		shortDesc: "Enables Psychic Tera: sets Psychic Terrain; 1.2x accuracy.",
-		desc: "Allows the holder to Terastallize into Psychic-type. On Terastallization, summons Psychic Terrain. While Tera Psychic, its moves have 1.2x accuracy. Cannot be removed.",
+		shortDesc: "Enables Psychic Tera: toggles 2-turn TR; 1st Status/in +1 priority.",
+		desc: "Allows the holder to Terastallize into Psychic-type. On Terastallization, toggles Trick Room (2 turns if newly set). While Tera Psychic, its first Status move each switch-in has +1 priority. Cannot be removed.",
 	},
 	rockterashard: {
 		name: "Rock Tera Shard",
@@ -403,10 +512,7 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		onTakeItem: false,
 		onAfterTerastallization(pokemon) {
 			this.add('-activate', pokemon, 'item: Rock Tera Shard');
-			this.field.setWeather('sandstorm', pokemon, this.effect);
-			for (const side of pokemon.side.foeSidesWithConditions()) {
-				side.addSideCondition('stealthrock', pokemon, this.effect);
-			}
+			pokemon.addVolatile('crystalcarapace');
 		},
 		onModifyMove(move, pokemon) {
 			if (pokemon.terastallized === 'Rock' && move.type === 'Rock') {
@@ -415,8 +521,8 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		},
 		num: -1016,
 		gen: 9,
-		shortDesc: "Enables Rock Tera: sets Sand + SR; Rock moves never miss.",
-		desc: "Allows the holder to Terastallize into Rock-type. On Terastallization, summons Sandstorm and sets Stealth Rock on the foe's side. While Tera Rock, its Rock-type moves cannot miss. Cannot be removed.",
+		shortDesc: "Enables Rock Tera: 2-layer armor (0.65x + 1/8 chip); Rock never misses.",
+		desc: "Allows the holder to Terastallize into Rock-type. On Terastallization, gains 2 Crystal Carapace layers (each cuts an incoming hit by 35% and deals 1/8 max HP shard chip to the attacker). While Tera Rock, Rock moves cannot miss. Cannot be removed.",
 	},
 	steelterashard: {
 		name: "Steel Tera Shard",
@@ -426,15 +532,27 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		onCriticalHit(pokemon) {
 			if (pokemon.terastallized === 'Steel') return false;
 		},
-		onSourceModifyDamage(damage, source, target, move) {
-			if (target.terastallized === 'Steel' && move.flags['contact']) {
-				return this.chainModify([3686, 4096]);
+		onBasePowerPriority: 15,
+		onBasePower(basePower, user) {
+			if (user.terastallized !== 'Steel') return;
+			const tiers = Math.min(4, Math.floor((1 - user.hp / user.maxhp) / 0.2));
+			if (tiers > 0) {
+				const mods = [4096, 4505, 4915, 5325, 5734];
+				return this.chainModify([mods[tiers], 4096]);
+			}
+		},
+		onSourceModifyDamage(damage, source, target) {
+			if (target.terastallized !== 'Steel') return;
+			const tiers = Math.min(4, Math.floor((1 - target.hp / target.maxhp) / 0.2));
+			if (tiers > 0) {
+				const mods = [4096, 3686, 3277, 2867, 2458];
+				return this.chainModify([mods[tiers], 4096]);
 			}
 		},
 		num: -1017,
 		gen: 9,
-		shortDesc: "Enables Steel Tera: blocks crits; 0.9x contact damage taken.",
-		desc: "Allows the holder to Terastallize into Steel-type. While Tera Steel, it cannot be struck by critical hits and takes 0.9x damage from contact moves. Cannot be removed.",
+		shortDesc: "Enables Steel Tera: crit immune; missing HP scales dmg & bulk +/-10-40%.",
+		desc: "Allows the holder to Terastallize into Steel-type. While Tera Steel, blocks critical hits and gains +10% attack power / -10% damage taken for every 20% HP missing (up to +/-40%). Cannot be removed.",
 	},
 	waterterashard: {
 		name: "Water Tera Shard",
@@ -443,23 +561,26 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		onTakeItem: false,
 		onAfterTerastallization(pokemon) {
 			this.add('-activate', pokemon, 'item: Water Tera Shard');
-			this.field.setWeather('raindance', pokemon, this.effect);
+			for (const side of pokemon.side.foeSidesWithConditions()) {
+				side.removeSideCondition('tailwind');
+			}
+			for (const foe of pokemon.adjacentFoes()) {
+				this.boost({spe: -1}, foe, pokemon, this.effect);
+			}
 		},
-		onResidualOrder: 5,
-		onResidualSubOrder: 4,
-		onResidual(pokemon) {
-			if (pokemon.terastallized === 'Water' && ['raindance', 'primordialsea'].includes(pokemon.effectiveWeather())) {
-				this.heal(pokemon.baseMaxhp / 16);
+		onSwitchOut(pokemon) {
+			if (pokemon.terastallized === 'Water' && pokemon.hp) {
+				pokemon.heal(pokemon.baseMaxhp / 5);
 			}
 		},
 		num: -1018,
 		gen: 9,
-		shortDesc: "Enables Water Tera: sets Rain; heals 1/16 each turn in Rain.",
-		desc: "Allows the holder to Terastallize into Water-type. On Terastallization, summons Rain. While Tera Water and Rain is active, heals 1/16 max HP each turn. Cannot be removed.",
+		shortDesc: "Enables Water Tera: clears Tailwind, -1 foe Spe; 20% switch-out heal.",
+		desc: "Allows the holder to Terastallize into Water-type. On Terastallization, removes foe's Tailwind and lowers adjacent foes' Speed by 1. While Tera Water, heals 1/5 max HP on switching out. Cannot be removed.",
 	},
 
 	// =========================================================================
-	// Group B: 6 Flagship 1-Per-Team Storm Cores (enforced by Storm Core Clause)
+	// Group B: 6 Original 1-Per-Team Storm Cores (enforced by Storm Core Clause)
 	// =========================================================================
 	tempestcore: {
 		name: "Tempest Core",
@@ -474,127 +595,6 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		gen: 9,
 		shortDesc: "Limit 1/team. 1.2x damage (1.3x after an ally Terastallizes).",
 		desc: "Limit 1 Storm Core per team. Holder's attacks deal 1.2x damage, increasing to 1.3x once an ally has Terastallized. No recoil. Cannot be removed.",
-	},
-	bastioncore: {
-		name: "Bastion Core",
-		spritenum: 41,
-		ignoreKlutz: true,
-		onTakeItem: false,
-		onSourceModifyDamage(damage, source, target, move) {
-			if (target.getMoveHitData(move).typeMod > 0) {
-				return this.chainModify([3481, 4096]);
-			}
-		},
-		onResidualOrder: 5,
-		onResidualSubOrder: 4,
-		onResidual(pokemon) {
-			this.heal(pokemon.baseMaxhp / 16);
-		},
-		num: -1022,
-		gen: 9,
-		shortDesc: "Limit 1/team. 0.85x SE damage taken; heals 1/16 max HP/turn.",
-		desc: "Limit 1 Storm Core per team. Holder takes 0.85x damage from super-effective attacks and restores 1/16 of its max HP at the end of each turn. Cannot be removed.",
-	},
-	galecore: {
-		name: "Gale Core",
-		spritenum: 742,
-		ignoreKlutz: true,
-		onTakeItem: false,
-		onModifySpe() {
-			return this.chainModify([4710, 4096]);
-		},
-		onDamage(damage, target, source, effect) {
-			if (effect.id === 'stealthrock' || effect.id === 'spikes') {
-				return false;
-			}
-		},
-		onSetStatus(status, target, source, effect) {
-			if (effect?.id === 'toxicspikes') {
-				return false;
-			}
-		},
-		onTryBoost(boost, target, source, effect) {
-			if (effect?.id === 'stickyweb' && boost.spe && boost.spe < 0) {
-				delete boost.spe;
-			}
-		},
-		num: -1023,
-		gen: 9,
-		shortDesc: "Limit 1/team. 1.15x Speed; immune to entry hazards.",
-		desc: "Limit 1 Storm Core per team. Holder's Speed is 1.15x and it is immune to Stealth Rock, Spikes, Toxic Spikes, and Sticky Web. Cannot be removed.",
-	},
-	vortexcore: {
-		name: "Vortex Core",
-		spritenum: 741,
-		ignoreKlutz: true,
-		onTakeItem: false,
-		onWeatherChange(target) {
-			if (this.field.weather && this.field.weatherState.source === target &&
-				this.field.weatherState.duration && this.field.weatherState.duration < 8) {
-				this.field.weatherState.duration = 8;
-			}
-		},
-		onTerrainChange(target) {
-			if (this.field.terrain && this.field.terrainState.source === target &&
-				this.field.terrainState.duration && this.field.terrainState.duration < 8) {
-				this.field.terrainState.duration = 8;
-			}
-		},
-		onBasePowerPriority: 15,
-		onBasePower() {
-			if (this.field.weather || this.field.terrain) {
-				return this.chainModify([4710, 4096]);
-			}
-		},
-		onResidualOrder: 5,
-		onResidualSubOrder: 4,
-		onResidual(pokemon) {
-			if (this.field.weather || this.field.terrain) {
-				this.heal(pokemon.baseMaxhp / 12);
-			}
-		},
-		num: -1024,
-		gen: 9,
-		shortDesc: "Limit 1/team. Weather/Terrain last 8 turns; 1.15x power & 1/12 heal.",
-		desc: "Limit 1 Storm Core per team. Weather and Terrain set by the holder last 8 turns. While any weather or terrain is active, holder's attacks have 1.15x power and it heals 1/12 max HP each turn. Cannot be removed.",
-	},
-	eclipsecore: {
-		name: "Eclipse Core",
-		spritenum: 743,
-		ignoreKlutz: true,
-		onTakeItem: false,
-		onAnyModifyBoost(boosts, pokemon) {
-			const holder = this.effectState.target;
-			if (holder && holder !== pokemon && holder === this.activePokemon && pokemon === this.activeTarget) {
-				boosts['def'] = 0;
-				boosts['spd'] = 0;
-				boosts['evasion'] = 0;
-			}
-		},
-		onModifyMove(move) {
-			move.infiltrates = true;
-		},
-		onTryBoost(boost, target, source, effect) {
-			if (source && target === source) return;
-			let showMsg = false;
-			let i: BoostID;
-			for (i in boost) {
-				if (boost[i]! < 0) {
-					delete boost[i];
-					showMsg = true;
-				}
-			}
-			if (showMsg && !(effect as ActiveMove).secondaries && effect.id !== 'octolock') {
-				this.add('-fail', target, 'unboost', '[from] item: Eclipse Core', '[of] ' + target);
-			}
-		},
-		onModifySecondaries(secondaries) {
-			return secondaries.filter(effect => !!(effect.self || effect.dustproof));
-		},
-		num: -1025,
-		gen: 9,
-		shortDesc: "Limit 1/team. Ignores foe def/screens/Sub; blocks drops/secondaries.",
-		desc: "Limit 1 Storm Core per team. Holder's attacks ignore the target's Def/SpD/Eva boosts, screens, and Substitute. Blocks opposing stat drops and secondary effects. Cannot be removed.",
 	},
 	prismcore: {
 		name: "Prism Core",
@@ -614,224 +614,120 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 				return this.chainModify([4710, 4096]);
 			}
 		},
-		num: -1026,
+		num: -1022,
 		gen: 9,
 		shortDesc: "Limit 1/team. +1 best stat after ally Tera (once); 1.15x SE hits.",
 		desc: "Limit 1 Storm Core per team. Once per battle, on switch-in after an ally has Terastallized, raises holder's highest stat by 1 stage. Super-effective attacks deal 1.15x damage. Cannot be removed.",
 	},
-
-	// =========================================================================
-	// Group C: Re-enabled Past Type Gems & Buffed Standard Items
-	// =========================================================================
-	buggem: {inherit: true, isNonstandard: null, gen: 9},
-	darkgem: {inherit: true, isNonstandard: null, gen: 9},
-	dragongem: {inherit: true, isNonstandard: null, gen: 9},
-	electricgem: {inherit: true, isNonstandard: null, gen: 9},
-	fairygem: {inherit: true, isNonstandard: null, gen: 9},
-	fightinggem: {inherit: true, isNonstandard: null, gen: 9},
-	firegem: {inherit: true, isNonstandard: null, gen: 9},
-	flyinggem: {inherit: true, isNonstandard: null, gen: 9},
-	ghostgem: {inherit: true, isNonstandard: null, gen: 9},
-	grassgem: {inherit: true, isNonstandard: null, gen: 9},
-	groundgem: {inherit: true, isNonstandard: null, gen: 9},
-	icegem: {inherit: true, isNonstandard: null, gen: 9},
-	poisongem: {inherit: true, isNonstandard: null, gen: 9},
-	psychicgem: {inherit: true, isNonstandard: null, gen: 9},
-	rockgem: {inherit: true, isNonstandard: null, gen: 9},
-	steelgem: {inherit: true, isNonstandard: null, gen: 9},
-	watergem: {inherit: true, isNonstandard: null, gen: 9},
-
-	shellbell: {
-		inherit: true,
+	echocore: {
+		name: "Echo Core",
+		spritenum: 742,
+		ignoreKlutz: true,
+		onTakeItem: false,
+		onStart() {
+			this.effectState.lastAttackType = '';
+		},
 		onAfterMoveSecondarySelf(pokemon, target, move) {
-			if (move.totalDamage && !pokemon.forceSwitchFlag) {
-				this.heal(move.totalDamage / 4, pokemon);
+			if (move.category !== 'Status' && move.type) {
+				this.effectState.lastAttackType = move.type;
 			}
 		},
-		shortDesc: "After an attack, holder gains 1/4 of the damage it dealt.",
-		desc: "After an attack, holder gains 1/4 of the damage it dealt to other Pokemon.",
-	},
-	muscleband: {
-		inherit: true,
-		onBasePower(basePower, user, target, move) {
-			if (move.category === 'Physical') {
-				return this.chainModify([4710, 4096]);
+		onSwitchOut(pokemon) {
+			if (pokemon.hp && this.effectState.lastAttackType) {
+				pokemon.side.addSlotCondition(pokemon, 'echorelay', pokemon, this.effect);
+				const slotCond = pokemon.side.slotConditions[pokemon.position]['echorelay'];
+				if (slotCond) slotCond.echoType = this.effectState.lastAttackType;
 			}
 		},
-		onSourceModifyAccuracyPriority: -2,
-		onSourceModifyAccuracy(accuracy, target, source, move) {
-			if (typeof accuracy === 'number' && move.category === 'Physical') {
-				return this.chainModify([4505, 4096]);
-			}
-		},
-		shortDesc: "Holder's physical attacks have 1.15x power and 1.1x accuracy.",
-		desc: "Holder's physical attacks have 1.15x power and 1.1x accuracy.",
-	},
-	wiseglasses: {
-		inherit: true,
-		onBasePower(basePower, user, target, move) {
-			if (move.category === 'Special') {
-				return this.chainModify([4710, 4096]);
-			}
-		},
-		onSourceModifyAccuracyPriority: -2,
-		onSourceModifyAccuracy(accuracy, target, source, move) {
-			if (typeof accuracy === 'number' && move.category === 'Special') {
-				return this.chainModify([4505, 4096]);
-			}
-		},
-		shortDesc: "Holder's special attacks have 1.15x power and 1.1x accuracy.",
-		desc: "Holder's special attacks have 1.15x power and 1.1x accuracy.",
-	},
-	bigroot: {
-		inherit: true,
-		onTryHeal(damage, target, source, effect) {
-			const heals = ['drain', 'leechseed', 'ingrain', 'aquaring', 'strengthsap', 'grassyterrain'];
-			if (heals.includes(effect.id)) {
-				return this.chainModify([6144, 4096]);
-			}
-		},
-		shortDesc: "Holder gains 1.5x HP from draining/Leech Seed/Grassy Terrain.",
-		desc: "Holder gains 1.5x HP from draining moves, Aqua Ring, Ingrain, Leech Seed, Strength Sap, and Grassy Terrain.",
-	},
-	punchingglove: {
-		inherit: true,
-		onBasePower(basePower, attacker, defender, move) {
-			if (move.flags['punch']) {
-				this.debug('Punching Glove boost');
-				return this.chainModify([4915, 4096]);
-			}
-		},
-		shortDesc: "Holder's punch moves have 1.2x power and do not make contact.",
-		desc: "Holder's punch-based attacks have 1.2x power and do not make contact with the target.",
-	},
-	protectivepads: {
-		inherit: true,
-		onBasePowerPriority: 23,
-		onBasePower(basePower, attacker, defender, move) {
-			if (move.flags['contact']) {
-				return this.chainModify([4505, 4096]);
-			}
-		},
-		shortDesc: "Contact moves have 1.1x power and ignore contact effects.",
-		desc: "Holder's contact moves have 1.1x power and are protected from adverse contact effects.",
-	},
-	heatrock: {
-		inherit: true,
-		onResidualOrder: 5,
-		onResidualSubOrder: 4,
-		onResidual(pokemon) {
-			if (['sunnyday', 'desolateland'].includes(this.field.effectiveWeather())) {
-				this.heal(pokemon.baseMaxhp / 12);
-			}
-		},
-		shortDesc: "Holder's Sun lasts 8 turns; heals 1/12 max HP/turn in Sun.",
-		desc: "Holder's use of Sunny Day lasts 8 turns instead of 5. Heals 1/12 max HP each turn while Sun is active.",
-	},
-	damprock: {
-		inherit: true,
-		onResidualOrder: 5,
-		onResidualSubOrder: 4,
-		onResidual(pokemon) {
-			if (['raindance', 'primordialsea'].includes(this.field.effectiveWeather())) {
-				this.heal(pokemon.baseMaxhp / 12);
-			}
-		},
-		shortDesc: "Holder's Rain lasts 8 turns; heals 1/12 max HP/turn in Rain.",
-		desc: "Holder's use of Rain Dance lasts 8 turns instead of 5. Heals 1/12 max HP each turn while Rain is active.",
-	},
-	smoothrock: {
-		inherit: true,
-		onResidualOrder: 5,
-		onResidualSubOrder: 4,
-		onResidual(pokemon) {
-			if (this.field.effectiveWeather() === 'sandstorm') {
-				this.heal(pokemon.baseMaxhp / 12);
-			}
-		},
-		shortDesc: "Holder's Sand lasts 8 turns; heals 1/12 max HP/turn in Sand.",
-		desc: "Holder's use of Sandstorm lasts 8 turns instead of 5. Heals 1/12 max HP each turn while Sandstorm is active.",
-	},
-	icyrock: {
-		inherit: true,
-		onResidualOrder: 5,
-		onResidualSubOrder: 4,
-		onResidual(pokemon) {
-			if (['snow', 'hail'].includes(this.field.effectiveWeather())) {
-				this.heal(pokemon.baseMaxhp / 12);
-			}
-		},
-		shortDesc: "Holder's Snow lasts 8 turns; heals 1/12 max HP/turn in Snow.",
-		desc: "Holder's use of Snowscape lasts 8 turns instead of 5. Heals 1/12 max HP each turn while Snow or Hail is active.",
-	},
-	terrainextender: {
-		inherit: true,
-		onResidualOrder: 5,
-		onResidualSubOrder: 4,
-		onResidual(pokemon) {
-			if (this.field.terrain) {
-				this.heal(pokemon.baseMaxhp / 12);
-			}
-		},
-		shortDesc: "Holder's Terrain lasts 8 turns; heals 1/12 max HP in Terrain.",
-		desc: "Holder's use of Terrain-setting moves lasts 8 turns instead of 5. Heals 1/12 max HP each turn while any Terrain is active.",
-	},
-	utilityumbrella: {
-		inherit: true,
-		onSourceModifyDamage(damage, source, target, move) {
-			if (['Fire', 'Water', 'Ice', 'Electric'].includes(move.type)) {
-				return this.chainModify([3277, 4096]);
-			}
-		},
-		shortDesc: "Ignores Sun/Rain; 0.8x damage from Fire/Water/Ice/Electric.",
-		desc: "Holder ignores the effects of Harsh Sunlight and Rain. Takes 0.8x damage from Fire, Water, Ice, and Electric attacks.",
-	},
-
-	// =========================================================================
-	// Group D: 12 Brand-New Terastorm Held Items (normal removable items)
-	// =========================================================================
-	stormlens: {
-		name: "Storm Lens",
-		spritenum: 539,
-		fling: {basePower: 30},
-		onSourceModifyAccuracyPriority: -2,
-		onSourceModifyAccuracy(accuracy) {
-			if (typeof accuracy === 'number') {
-				return this.chainModify([4915, 4096]);
-			}
-		},
-		onBasePowerPriority: 15,
-		onBasePower() {
-			if (this.field.weather || this.field.terrain) {
-				return this.chainModify([4505, 4096]);
-			}
-		},
-		num: -1031,
+		num: -1023,
 		gen: 9,
-		shortDesc: "1.2x accuracy; 1.1x power while weather or terrain is active.",
-		desc: "The accuracy of moves used by the holder is 1.2x. While any weather or terrain is active, the holder's attacks have 1.1x power.",
+		shortDesc: "Limit 1/team. Switching out boosts ally's next matching-type hit 1.3x.",
+		desc: "Limit 1 Storm Core per team. On switch-out, imprints the type of the holder's last damaging move onto its slot; the next ally gets 1.3x power on its next attack of that type. Cannot be removed.",
 	},
-	crystalvest: {
-		name: "Crystal Vest",
-		spritenum: 581,
-		fling: {basePower: 80},
-		onModifyDefPriority: 1,
-		onModifyDef() {
-			return this.chainModify(1.5);
+	polaritycore: {
+		name: "Polarity Core",
+		spritenum: 741,
+		ignoreKlutz: true,
+		onTakeItem: false,
+		onStart() {
+			this.effectState.flipped = false;
 		},
-		onDisableMove(pokemon) {
-			for (const moveSlot of pokemon.moveSlots) {
-				const move = this.dex.moves.get(moveSlot.id);
-				if (move.category === 'Status' && move.id !== 'mefirst') {
-					pokemon.disableMove(moveSlot.id);
+		onChangeBoost(boost, target, source, effect) {
+			if (this.effectState.flipped || effect?.id === 'zpower') return;
+			let hasDrop = false;
+			let k: BoostID;
+			for (k in boost) {
+				if (boost[k]! < 0) {
+					hasDrop = true;
+					break;
+				}
+			}
+			if (hasDrop) {
+				this.effectState.flipped = true;
+				this.add('-activate', target, 'item: Polarity Core');
+				let i: BoostID;
+				for (i in boost) {
+					boost[i]! *= -1;
 				}
 			}
 		},
-		num: -1032,
+		num: -1024,
 		gen: 9,
-		shortDesc: "Holder's Def is 1.5x, but it can only select damaging moves.",
-		desc: "Holder's Defense is 1.5x, but it can only select damaging moves (like Assault Vest for Defense).",
+		shortDesc: "Limit 1/team. Once per switch-in, inverts a stat change with drops.",
+		desc: "Limit 1 Storm Core per team. Once per switch-in, when the holder would suffer a stat drop (self-inflicted or from a foe), reverses the entire stat change event (e.g. Close Combat grants +1 Def/+1 SpD). Cannot be removed.",
 	},
+	refractioncore: {
+		name: "Refraction Core",
+		spritenum: 41,
+		ignoreKlutz: true,
+		onTakeItem: false,
+		onStart() {
+			this.effectState.absorbedType = '';
+		},
+		onDamagingHit(damage, target, source, move) {
+			if (source !== target && target.getMoveHitData(move).typeMod < 0 && move.type) {
+				this.effectState.absorbedType = move.type;
+				this.add('-activate', target, 'item: Refraction Core');
+			}
+		},
+		onBasePowerPriority: 15,
+		onBasePower(basePower, user, target, move) {
+			if (move.category !== 'Status' && this.effectState.absorbedType) {
+				const abs = this.effectState.absorbedType;
+				this.effectState.absorbedType = '';
+				return this.chainModify(move.type === abs ? [6144, 4096] : [5325, 4096]);
+			}
+		},
+		num: -1025,
+		gen: 9,
+		shortDesc: "Limit 1/team. Absorbs resisted hit -> 1.5x same / 1.3x other next hit.",
+		desc: "Limit 1 Storm Core per team. When hit by a resisted attack, stores its type. The holder's next attack gains 1.5x power if matching that type, or 1.3x otherwise. Cannot be removed.",
+	},
+	stasiscore: {
+		name: "Stasis Core",
+		spritenum: 743,
+		ignoreKlutz: true,
+		onTakeItem: false,
+		onSourceModifyDamage(damage, source, target) {
+			if (source && source !== target && damage > 0) {
+				const delayed = Math.floor(damage * 0.35);
+				if (delayed > 0) {
+					if (!target.volatiles['stasisdelay']) target.addVolatile('stasisdelay');
+					target.volatiles['stasisdelay'].staggerPool =
+						(target.volatiles['stasisdelay'].staggerPool || 0) + delayed;
+					return damage - delayed;
+				}
+			}
+		},
+		num: -1026,
+		gen: 9,
+		shortDesc: "Limit 1/team. Delays 35% of hit damage to end of next turn.",
+		desc: "Limit 1 Storm Core per team. Staggers 35% of each direct attack taken until the end of the following turn. Switching out deals half of any pending staggered damage. Cannot be removed.",
+	},
+
+	// =========================================================================
+	// Group C: 11 Zero-Overlap Custom Removable Items
+	// =========================================================================
 	surgecapacitor: {
 		name: "Surge Capacitor",
 		spritenum: 60,
@@ -840,46 +736,24 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 			spa: 1,
 			spe: 1,
 		},
-		num: -1033,
+		num: -1031,
 		gen: 9,
 		shortDesc: "When any active Pokemon Terastallizes: +1 SpA, +1 Spe. Single use.",
 		desc: "Single use. Automatically consumed when any active Pokemon Terastallizes, raising the holder's Sp. Atk and Speed by 1 stage.",
 	},
-	groundingrod: {
-		name: "Grounding Rod",
-		spritenum: 273,
-		fling: {basePower: 70},
-		onSourceModifyDamage(damage, source, target, move) {
-			if (['Electric', 'Ground', 'Rock'].includes(move.type)) {
-				return this.chainModify([3072, 4096]);
-			}
-		},
-		onSetStatus(status, target, source, effect) {
-			if (status.id === 'par') {
-				if ((effect as Move)?.status) {
-					this.add('-immune', target, '[from] item: Grounding Rod');
-				}
-				return false;
-			}
-		},
-		num: -1034,
-		gen: 9,
-		shortDesc: "0.75x Electric/Ground/Rock damage taken; immune to paralysis.",
-		desc: "Holder takes 0.75x damage from Electric, Ground, and Rock attacks and cannot be paralyzed.",
-	},
-	prismcloak: {
-		name: "Prism Cloak",
-		spritenum: 750,
+	shattercharm: {
+		name: "Shatter Charm",
+		spritenum: 748,
 		fling: {basePower: 30},
-		onSourceModifyDamage(damage, source, target, move) {
-			if (target.getMoveHitData(move).typeMod > 0) {
-				return this.chainModify([3277, 4096]);
+		onModifyDamage(damage, source, target) {
+			if (target.terastallized && source.useItem()) {
+				return this.chainModify([5734, 4096]);
 			}
 		},
-		num: -1035,
+		num: -1032,
 		gen: 9,
-		shortDesc: "Holder takes 0.8x damage from super-effective attacks.",
-		desc: "Holder takes 0.8x damage from super-effective attacks.",
+		shortDesc: "1.4x damage vs a Terastallized target. Single use.",
+		desc: "Single use. Consumed to boost the holder's attack by 1.4x damage when hitting a Terastallized target.",
 	},
 	voltspurs: {
 		name: "Volt Spurs",
@@ -896,33 +770,10 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 				this.heal(pokemon.baseMaxhp / 8, pokemon);
 			}
 		},
-		num: -1036,
+		num: -1033,
 		gen: 9,
 		shortDesc: "1.25x pivot move power; heals 1/8 max HP when pivoting out.",
 		desc: "Holder's pivoting moves (e.g. U-turn, Volt Switch) have 1.25x power. When pivoting out via a move, restores 1/8 of max HP.",
-	},
-	emberheart: {
-		name: "Ember Heart",
-		spritenum: 61,
-		fling: {basePower: 60},
-		onSetStatus(status, target, source, effect) {
-			if (status.id === 'brn' || status.id === 'frz') {
-				if ((effect as Move)?.status) {
-					this.add('-immune', target, '[from] item: Ember Heart');
-				}
-				return false;
-			}
-		},
-		onDamagingHit(damage, target, source, move) {
-			if ((move.type === 'Fire' || move.type === 'Ice') && target.hp && target.useItem()) {
-				const stat: BoostID = target.getStat('atk', true, true) >= target.getStat('spa', true, true) ? 'atk' : 'spa';
-				this.boost({[stat]: 1}, target, target, this.effect);
-			}
-		},
-		num: -1037,
-		gen: 9,
-		shortDesc: "Immune to burn/freeze; +1 Atk/SpA if hit by Fire/Ice. Single use.",
-		desc: "Holder cannot be burned or frozen. Single use: raises higher attacking stat (Atk or SpA) by 1 stage when hit by a Fire- or Ice-type attack.",
 	},
 	frostmantle: {
 		name: "Frost Mantle",
@@ -938,64 +789,10 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 				this.boost({spe: -1}, source, target, null, true);
 			}
 		},
-		num: -1038,
+		num: -1034,
 		gen: 9,
 		shortDesc: "0.6x priority damage taken; contact lowers attacker's Spe by 1.",
 		desc: "Holder takes 0.6x damage from priority moves. Attackers making contact with the holder have their Speed lowered by 1 stage.",
-	},
-	shattercharm: {
-		name: "Shatter Charm",
-		spritenum: 748,
-		fling: {basePower: 30},
-		onModifyDamage(damage, source, target) {
-			if (target.terastallized && source.useItem()) {
-				return this.chainModify([5734, 4096]);
-			}
-		},
-		num: -1039,
-		gen: 9,
-		shortDesc: "1.4x damage vs a Terastallized target. Single use.",
-		desc: "Single use. Consumed to boost the holder's attack by 1.4x damage when hitting a Terastallized target.",
-	},
-	resonantbell: {
-		name: "Resonant Bell",
-		spritenum: 713,
-		fling: {basePower: 40},
-		onBasePowerPriority: 15,
-		onBasePower(basePower, user, target, move) {
-			if (move.flags['sound']) {
-				return this.chainModify([4915, 4096]);
-			}
-		},
-		onTryHit(target, source, move) {
-			if (target !== source && move.flags['sound']) {
-				this.add('-immune', target, '[from] item: Resonant Bell');
-				return null;
-			}
-		},
-		num: -1040,
-		gen: 9,
-		shortDesc: "1.2x power to sound moves; holder is immune to sound moves.",
-		desc: "Holder's sound-based moves have 1.2x power and the holder is immune to opposing sound-based moves.",
-	},
-	zephyrwings: {
-		name: "Zephyr Wings",
-		spritenum: 149,
-		fling: {basePower: 30},
-		onModifySpe(spe, pokemon) {
-			if (pokemon.hp === pokemon.maxhp) {
-				return this.chainModify([4710, 4096]);
-			}
-		},
-		onDamage(damage, target, source, effect) {
-			if (effect.id === 'stealthrock') {
-				return Math.floor(damage / 2) || 1;
-			}
-		},
-		num: -1041,
-		gen: 9,
-		shortDesc: "1.15x Speed at full HP; takes halved Stealth Rock damage.",
-		desc: "Holder's Speed is 1.15x while at full HP, and it takes half damage from Stealth Rock.",
 	},
 	aegisprism: {
 		name: "Aegis Prism",
@@ -1006,9 +803,110 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 				return this.chainModify([2662, 4096]);
 			}
 		},
-		num: -1042,
+		num: -1035,
 		gen: 9,
 		shortDesc: "0.65x damage on a hit dropping HP to/below 50%. Single use.",
 		desc: "Single use. Reduces damage taken by 35% (0.65x) from a hit that would reduce the holder to 50% HP or lower.",
+	},
+	chromalens: {
+		name: "Chroma Lens",
+		spritenum: 539,
+		fling: {basePower: 30},
+		onModifyDamage(damage, source, target, move) {
+			if (!move || move.category === 'Status') return;
+			return this.chainModify(source.hasType(move.type) ? [3481, 4096] : [5120, 4096]);
+		},
+		num: -1036,
+		gen: 9,
+		shortDesc: "Non-STAB attacks deal 1.25x damage; STAB attacks deal 0.85x.",
+		desc: "Boosts the holder's non-STAB coverage moves by 1.25x damage, while reducing its STAB moves to 0.85x damage.",
+	},
+	overclockcoil: {
+		name: "Overclock Coil",
+		spritenum: 273,
+		fling: {basePower: 50},
+		onStart() {
+			this.effectState.firstStrikeUsed = false;
+		},
+		onModifyDamage(damage, source, target, move) {
+			if (!move || move.category === 'Status') return;
+			return this.chainModify(this.effectState.firstStrikeUsed ? [3481, 4096] : [5530, 4096]);
+		},
+		onAfterMoveSecondarySelf(pokemon, target, move) {
+			if (move.category !== 'Status') {
+				this.effectState.firstStrikeUsed = true;
+			}
+		},
+		num: -1037,
+		gen: 9,
+		shortDesc: "1st attack per switch-in deals 1.35x; subsequent attacks 0.85x.",
+		desc: "The holder's first damaging move after each switch-in deals 1.35x damage. Every subsequent attack until switching out deals 0.85x damage.",
+	},
+	nullcrystal: {
+		name: "Null Crystal",
+		spritenum: 750,
+		fling: {basePower: 30},
+		onTryHitPriority: 1,
+		onTryHit(target, source, move) {
+			if (target === source || move.hasBounced || !move.flags['reflectable']) return;
+			if (target.useItem()) {
+				const newMove = this.dex.getActiveMove(move.id);
+				newMove.hasBounced = true;
+				newMove.pranksterBoosted = false;
+				this.actions.useMove(newMove, target, source);
+				return null;
+			}
+		},
+		num: -1038,
+		gen: 9,
+		shortDesc: "Bounces 1 reflectable Status move back at the user. Single use.",
+		desc: "Single use. Reflects one opposing reflectable Status move back at its user (one-time Magic Bounce).",
+	},
+	riftdial: {
+		name: "Rift Dial",
+		spritenum: 714,
+		fling: {basePower: 40},
+		onAfterMoveSecondary(target, source, move) {
+			if (source && source !== target && target.hp && target.hp <= target.maxhp * 0.35 &&
+				move && move.category !== 'Status' && this.canSwitch(target.side)) {
+				if (target.useItem()) {
+					target.switchFlag = true;
+				}
+			}
+		},
+		num: -1039,
+		gen: 9,
+		shortDesc: "When hit to 35% HP or less, immediately pivots out. Single use.",
+		desc: "Single use. When an opposing attack leaves the holder at 35% max HP or lower (and alive), consumes itself to trigger an immediate switch-out.",
+	},
+	relayprism: {
+		name: "Relay Prism",
+		spritenum: 749,
+		fling: {basePower: 30},
+		onSwitchOut(pokemon) {
+			if (pokemon.hp && !pokemon.forceSwitchFlag && pokemon.useItem()) {
+				pokemon.side.addSlotCondition(pokemon, 'relayheal', pokemon, this.effect);
+			}
+		},
+		num: -1040,
+		gen: 9,
+		shortDesc: "Switching out heals the next injured ally by 25%. Single use.",
+		desc: "Single use. When voluntarily switching out, consumes itself to restore 1/4 max HP to the next injured Pokemon entering that slot.",
+	},
+	siphonvial: {
+		name: "Siphon Vial",
+		spritenum: 2,
+		fling: {basePower: 30},
+		onFoeTryHeal(damage, target, source, effect) {
+			const holder = this.effectState.target;
+			if (!holder || !holder.hp || holder === target || typeof damage !== 'number' ||
+				damage <= 0 || effect?.id === 'siphonvial') return;
+			const steal = Math.max(1, Math.floor(damage / 2));
+			this.heal(steal, holder, holder, this.effect);
+		},
+		num: -1041,
+		gen: 9,
+		shortDesc: "When an active foe heals HP, holder also recovers half as much.",
+		desc: "Whenever an opposing active Pokemon restores HP, the holder restores half of that healing amount as well.",
 	},
 };
