@@ -40,11 +40,14 @@ export const Conditions: import('../../../sim/dex-conditions').ModdedConditionDa
 	squallboost: {
 		name: 'Squall Boost',
 		duration: 2,
+		onModifySpe() {
+			return this.chainModify([4710, 4096]);
+		},
 		onBasePowerPriority: 15,
 		onBasePower(basePower, attacker, defender, move) {
 			if (move.type === this.effectState.echoType) {
 				attacker.removeVolatile('squallboost');
-				return this.chainModify([5325, 4096]);
+				return this.chainModify([5120, 4096]);
 			}
 		},
 	},
@@ -62,6 +65,10 @@ export const Conditions: import('../../../sim/dex-conditions').ModdedConditionDa
 		onStart() {
 			this.effectState.staggerPool = 0;
 			this.effectState.dueDamage = 0;
+		},
+		onCriticalHit: false,
+		onModifySecondaries(secondaries) {
+			return secondaries.filter(effect => !!(effect.self || effect.dustproof));
 		},
 		onResidualOrder: 10,
 		onResidual(pokemon) {

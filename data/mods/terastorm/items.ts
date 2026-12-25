@@ -587,14 +587,26 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		spritenum: 390,
 		ignoreKlutz: true,
 		onTakeItem: false,
-		onModifyDamage(damage, source) {
+		onModifyMove(move) {
+			if (move.category !== 'Status' && move.flags['protect']) {
+				delete move.flags['protect'];
+			}
+		},
+		onModifyDamage(damage, source, target, move) {
+			if (!move || move.category === 'Status') return;
 			const boosted = source.side.pokemon.some(p => p.terastallized);
-			return this.chainModify(boosted ? [5325, 4096] : [4915, 4096]);
+			const protectVolatiles = ['protect', 'spikyshield', 'banefulbunker', 'kingsshield', 'obstruct', 'silktrap', 'burningbulwark'];
+			const brokeProtect = protectVolatiles.some(v => !!target.volatiles[v]);
+			if (brokeProtect) {
+				this.add('-activate', source, 'item: Typhoon Core');
+				return this.chainModify(boosted ? [2560, 4096] : [2253, 4096]);
+			}
+			return this.chainModify(boosted ? [5120, 4096] : [4505, 4096]);
 		},
 		num: -1021,
 		gen: 9,
-		shortDesc: "Limit 1/team. 1.2x damage (1.3x after an ally Terastallizes).",
-		desc: "Limit 1 Storm Core per team. Holder's attacks deal 1.2x damage, increasing to 1.3x once an ally has Terastallized. No recoil. Cannot be removed.",
+		shortDesc: "Limit 1/team. Breaks Protect at 50% dmg; 1.1x dmg (1.25x post-Tera).",
+		desc: "Limit 1 Storm Core per team. Holder's attacks crash through Protect (and variants) for 50% damage, and deal 1.1x damage (increasing to 1.25x once an ally has Terastallized). Cannot be removed.",
 	},
 	supercellcore: {
 		name: "Supercell Core",
@@ -602,22 +614,37 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		ignoreKlutz: true,
 		onTakeItem: false,
 		onStart(pokemon) {
-			if (!this.effectState.prismTriggered && pokemon.side.pokemon.some(p => p.terastallized)) {
-				this.effectState.prismTriggered = true;
-				const bestStat = pokemon.getBestStat(true, true);
+			if (!this.effectState.teraCharged && pokemon.side.pokemon.some(p => p.terastallized)) {
+				this.effectState.teraCharged = true;
+				this.effectState.charged = true;
 				this.add('-activate', pokemon, 'item: Supercell Core');
-				this.boost({[bestStat]: 1}, pokemon, pokemon, this.effect);
 			}
 		},
-		onModifyDamage(damage, source, target, move) {
-			if (move && target.getMoveHitData(move).typeMod > 0) {
-				return this.chainModify([4710, 4096]);
+		onModifyMove(move) {
+			if (move.category !== 'Status' && this.effectState.charged) {
+				move.ignoreAbility = true;
+			}
+		},
+		onBasePowerPriority: 15,
+		onBasePower(basePower, user, target, move) {
+			if (move.category !== 'Status' && this.effectState.charged) {
+				return this.chainModify([5325, 4096]);
+			}
+		},
+		onAfterMoveSecondarySelf(pokemon, target, move) {
+			if (move.category === 'Status') {
+				if (!this.effectState.charged) {
+					this.effectState.charged = true;
+					this.add('-activate', pokemon, 'item: Supercell Core');
+				}
+			} else if (this.effectState.charged) {
+				this.effectState.charged = false;
 			}
 		},
 		num: -1022,
 		gen: 9,
-		shortDesc: "Limit 1/team. +1 best stat after ally Tera (once); 1.15x SE hits.",
-		desc: "Limit 1 Storm Core per team. Once per battle, on switch-in after an ally has Terastallized, raises holder's highest stat by 1 stage. Super-effective attacks deal 1.15x damage. Cannot be removed.",
+		shortDesc: "Limit 1/team. Status move (or ally Tera) charges next hit: 1.3x + Mold Breaker.",
+		desc: "Limit 1 Storm Core per team. Using a Status move (or switching in once after an ally Terastallizes) charges the Supercell; holder's next attack has 1.3x power and ignores target Abilities. Cannot be removed.",
 	},
 	squallcore: {
 		name: "Squall Core",
@@ -625,7 +652,17 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		ignoreKlutz: true,
 		onTakeItem: false,
 		onStart() {
+			this.effectState.gustTurn = true;
 			this.effectState.lastAttackType = '';
+		},
+		onModifySpe() {
+			if (this.effectState.gustTurn) {
+				return this.chainModify([5120, 4096]);
+			}
+		},
+		onResidualOrder: 28,
+		onResidual() {
+			this.effectState.gustTurn = false;
 		},
 		onAfterMoveSecondarySelf(pokemon, target, move) {
 			if (move.category !== 'Status' && move.type) {
@@ -641,8 +678,8 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		},
 		num: -1023,
 		gen: 9,
-		shortDesc: "Limit 1/team. Switching out boosts ally's next matching-type hit 1.3x.",
-		desc: "Limit 1 Storm Core per team. On switch-out, imprints the type of the holder's last damaging move onto its slot; the next ally gets 1.3x power on its next attack of that type. Cannot be removed.",
+		shortDesc: "Limit 1/team. 1.25x Spe turn 1; switch-out gives ally 1.15x Spe & 1.25x type hit.",
+		desc: "Limit 1 Storm Core per team. Holder gets a 1.25x Speed gust on its entry turn. Switching out after attacking passes a 1-turn squall to the next ally (+15% Speed and 1.25x power on its next attack of that move's type). Cannot be removed.",
 	},
 	tornadocore: {
 		name: "Tornado Core",
@@ -653,7 +690,7 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 			this.effectState.flipped = false;
 		},
 		onChangeBoost(boost, target, source, effect) {
-			if (this.effectState.flipped || effect?.id === 'zpower') return;
+			if (this.effectState.flipped || effect?.id === 'zpower' || effect?.id === 'stickyweb') return;
 			let hasDrop = false;
 			let k: BoostID;
 			for (k in boost) {
@@ -671,10 +708,31 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 				}
 			}
 		},
+		onDamage(damage, target, source, effect) {
+			if (effect.id === 'spikes') {
+				return false;
+			}
+		},
+		onSetStatus(status, target, source, effect) {
+			if (effect?.id === 'toxicspikes') {
+				return false;
+			}
+		},
+		onTryBoost(boost, target, source, effect) {
+			if (effect?.id === 'stickyweb' && boost.spe && boost.spe < 0) {
+				delete boost.spe;
+			}
+		},
+		onBasePowerPriority: 15,
+		onBasePower(basePower, user, target, move) {
+			if (move.flags['wind']) {
+				return this.chainModify([4915, 4096]);
+			}
+		},
 		num: -1024,
 		gen: 9,
-		shortDesc: "Limit 1/team. Once per switch-in, inverts a stat change with drops.",
-		desc: "Limit 1 Storm Core per team. Once per switch-in, when the holder would suffer a stat drop (self-inflicted or from a foe), reverses the entire stat change event (e.g. Close Combat grants +1 Def/+1 SpD). Cannot be removed.",
+		shortDesc: "Limit 1/team. Flips 1st drop/in; 1.2x Wind moves; ignores ground hazards.",
+		desc: "Limit 1 Storm Core per team. Once per switch-in, inverts a stat change with drops. Lifts holder above Spikes, Toxic Spikes, and Sticky Web, and boosts Wind moves by 1.2x. Cannot be removed.",
 	},
 	cyclonecore: {
 		name: "Cyclone Core",
@@ -683,6 +741,11 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		onTakeItem: false,
 		onStart() {
 			this.effectState.absorbedType = '';
+		},
+		onSourceModifyDamage(damage, source, target, move) {
+			if (source && source !== target && target.getMoveHitData(move).typeMod < 0) {
+				return this.chainModify([3277, 4096]);
+			}
 		},
 		onDamagingHit(damage, target, source, move) {
 			if (source !== target && target.getMoveHitData(move).typeMod < 0 && move.type) {
@@ -700,8 +763,8 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		},
 		num: -1025,
 		gen: 9,
-		shortDesc: "Limit 1/team. Absorbs resisted hit -> 1.5x same / 1.3x other next hit.",
-		desc: "Limit 1 Storm Core per team. When hit by a resisted attack, stores its type. The holder's next attack gains 1.5x power if matching that type, or 1.3x otherwise. Cannot be removed.",
+		shortDesc: "Limit 1/team. Resisted hits 0.8x & absorbed -> 1.5x same / 1.3x other hit.",
+		desc: "Limit 1 Storm Core per team. Draws in resisted attacks for 0.8x damage and stores their type. Holder's next attack whips that energy back at 1.5x power if matching that type, or 1.3x otherwise. Cannot be removed.",
 	},
 	hurricanecore: {
 		name: "Hurricane Core",
@@ -721,8 +784,8 @@ export const Items: import('../../../sim/dex-items').ModdedItemDataTable = {
 		},
 		num: -1026,
 		gen: 9,
-		shortDesc: "Limit 1/team. Delays 35% of hit damage to end of next turn.",
-		desc: "Limit 1 Storm Core per team. Staggers 35% of each direct attack taken until the end of the following turn. Switching out deals half of any pending staggered damage. Cannot be removed.",
+		shortDesc: "Limit 1/team. Delays 35% dmg to next turn; blocks crits/secondaries in Eye.",
+		desc: "Limit 1 Storm Core per team. Staggers 35% of each direct hit until the end of the next turn (half pending on switch-out). While carrying staggered damage (in the Eye), holder is immune to critical hits and secondary effects. Cannot be removed.",
 	},
 
 	// =========================================================================
