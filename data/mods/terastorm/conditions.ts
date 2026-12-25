@@ -24,26 +24,26 @@ export const Conditions: import('../../../sim/dex-conditions').ModdedConditionDa
 			}
 		},
 	},
-	echorelay: {
-		name: 'Echo Relay',
+	squallrelay: {
+		name: 'Squall Relay',
 		onSwap(target) {
 			if (!target.fainted && this.effectState.echoType) {
-				target.addVolatile('echoboost');
-				if (target.volatiles['echoboost']) {
-					target.volatiles['echoboost'].echoType = this.effectState.echoType;
+				target.addVolatile('squallboost');
+				if (target.volatiles['squallboost']) {
+					target.volatiles['squallboost'].echoType = this.effectState.echoType;
 				}
-				this.add('-activate', target, 'item: Echo Core');
-				target.side.removeSlotCondition(target, 'echorelay');
+				this.add('-activate', target, 'item: Squall Core');
+				target.side.removeSlotCondition(target, 'squallrelay');
 			}
 		},
 	},
-	echoboost: {
-		name: 'Echo Boost',
+	squallboost: {
+		name: 'Squall Boost',
 		duration: 2,
 		onBasePowerPriority: 15,
 		onBasePower(basePower, attacker, defender, move) {
 			if (move.type === this.effectState.echoType) {
-				attacker.removeVolatile('echoboost');
+				attacker.removeVolatile('squallboost');
 				return this.chainModify([5325, 4096]);
 			}
 		},
@@ -57,8 +57,8 @@ export const Conditions: import('../../../sim/dex-conditions').ModdedConditionDa
 			}
 		},
 	},
-	stasisdelay: {
-		name: 'Stasis Delay',
+	hurricanedelay: {
+		name: 'Hurricane Delay',
 		onStart() {
 			this.effectState.staggerPool = 0;
 			this.effectState.dueDamage = 0;
@@ -68,20 +68,20 @@ export const Conditions: import('../../../sim/dex-conditions').ModdedConditionDa
 			if (this.effectState.dueDamage > 0) {
 				const dmg = this.effectState.dueDamage;
 				this.effectState.dueDamage = 0;
-				this.damage(dmg, pokemon, pokemon, this.dex.items.get('stasiscore'));
+				this.damage(dmg, pokemon, pokemon, this.dex.items.get('hurricanecore'));
 			}
 			if (this.effectState.staggerPool > 0) {
 				this.effectState.dueDamage = this.effectState.staggerPool;
 				this.effectState.staggerPool = 0;
 			}
 			if (!this.effectState.dueDamage && !this.effectState.staggerPool) {
-				pokemon.removeVolatile('stasisdelay');
+				pokemon.removeVolatile('hurricanedelay');
 			}
 		},
 		onSwitchOut(pokemon) {
 			const pending = (this.effectState.dueDamage || 0) + (this.effectState.staggerPool || 0);
 			if (pending > 0 && pokemon.hp) {
-				this.damage(Math.max(1, Math.floor(pending / 2)), pokemon, pokemon, this.dex.items.get('stasiscore'));
+				this.damage(Math.max(1, Math.floor(pending / 2)), pokemon, pokemon, this.dex.items.get('hurricanecore'));
 			}
 		},
 	},
